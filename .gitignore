@@ -1,0 +1,6 @@
+kubectl-plugins-v*.tar.gz
+kubectl-appmetrics-show
+__pycache__/
+*.pyc
+.DS_Store
+venv/

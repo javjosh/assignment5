@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+
+import sys
+import json
+import subprocess
+
+
+def run(cmd):
+    proc = subprocess.run(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    return proc.stdout.decode("utf-8"), proc.stderr.decode("utf-8"), proc.returncode
+
+
+def find_instance(kind, instance):
+    out, err, rc = run("kubectl get {} --all-namespaces -o json".format(kind))
+    if rc != 0:
+        return None
+    data = json.loads(out)
+    for item in data.get("items", []):
+        if item["metadata"]["name"] == instance:
+            return item
+    return None
+
+
+def resolve_app_namespace(cr, instance):
+    helmrelease = cr.get("status", {}).get("helmrelease", "").strip()
+    if helmrelease and ":" in helmrelease:
+        return helmrelease.split(":")[0].strip()
+    # Fallback: KubePlus names the instance namespace after the instance itself.
+    return instance
+
+
+def get_names(resource_type, namespace, exclude=()):
+    out, err, rc = run("kubectl get {} -n {} -o json".format(resource_type, namespace))
+    if rc != 0:
+        return ""
+    data = json.loads(out)
+    names = []
+    for item in data.get("items", []):
+        name = item["metadata"]["name"]
+        if name not in exclude:
+            names.append(name)
+    return ", ".join(names)
+
+
+def main():
+    if len(sys.argv) < 3:
+        print("kubectl appshow <Kind> <instance name>")
+        sys.exit(0)
+
+    kind = sys.argv[1]
+    instance = sys.argv[2]
+
+    cr = find_instance(kind, instance)
+    if cr is None:
+        print("Instance {} does not exist for Kind {}.".format(instance, kind))
+        sys.exit(0)
+
+    namespace = resolve_app_namespace(cr, instance)
+
+    # Resources created for the instance, not Kubernetes' own per-namespace defaults.
+    result = {
+        "pod": get_names("pod", namespace),
+        "deployment": get_names("deployment", namespace),
+        "configmap": get_names("configmap", namespace, exclude=("kube-root-ca.crt",)),
+        "serviceaccount": get_names("serviceaccount", namespace, exclude=("default",)),
+        "networkpolicy": get_names("networkpolicy", namespace),
+    }
+
+    print(json.dumps(result, indent=2))
+
+
+if __name__ == "__main__":
+    main()
